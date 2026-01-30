@@ -158,6 +158,20 @@
 
 function signal_out = apply_amplifier_stage_advanced(signal_in, Fs, amp_params, save_params)
 
+    persistent warned_model_source
+
+    if isempty(warned_model_source)
+        warned_model_source = false;
+    end
+
+    if isfield(amp_params, 'model_source') && ~warned_model_source
+        if ~strcmpi(amp_params.model_source, 'measured')
+            fprintf(['     [Notice] Amplifier model is behavioral (model_source="%s"). ', ...
+                     'No measured AM/AM or AM/PM data is applied.\n'], amp_params.model_source);
+            warned_model_source = true;
+        end
+    end
+
 
     % === Parameter Defaults ===
     if ~isfield(amp_params, 'gain'), amp_params.gain = 10; end

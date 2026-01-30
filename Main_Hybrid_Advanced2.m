@@ -28,6 +28,7 @@ amp_params.nf_freq_vector = [0, 10e9, 20e9, 30e9, 40e9, 50e9, 60e9];
 amp_params.nf_db_vector   = [3.0, 3.1, 3.2, 3.5, 4.0, 5.5, 7.0];
 amp_params.enable_memory_effect = true; amp_params.memory_tau_sec = 10e-6;
 amp_params.memory_strength = 0.15; amp_params.Z_out_ohm = 45;
+amp_params.model_source = 'behavioral'; % 'measured' if AM/AM + AM/PM data is used
 
 Vppd_target = mzm_params.target_Vpi;    % inferred: your modeled Vpi is differential
 amp_params.vout_max = 1.2;    % peak of Vdiff waveform
@@ -74,6 +75,9 @@ plotting.path_impairments = true; plotting.mzm_out = true; plotting.channel = tr
 plotting.pd_out = true; plotting.eq_out = true; plotting.constellation = true;
 plotting.final_symbols = true; plotting.eye_measurements = true;
 plotting.driver_mzm_interaction = true;
+
+% --- Segment length consistency check ---
+assess_mzm_segment_length(mzm_params, Rs);
 
 % =========================================================================
 % 1. Generating Baseband Signal & 2. Pulse Shaping
@@ -189,34 +193,15 @@ end
 % 5. Physical Path Simulation (Pre-comp, Delays, Crosstalk, Interaction)
 % =========================================================================
 fprintf('5. Simulating Physical Paths...\n');
-N_seg = mzm_params.N_seg; V_swing_target = mzm_params.target_Vpi;
-min_pre = min(primary_drive_signal); max_pre = max(primary_drive_signal);
-if max_pre > min_pre, scaled_drive = (primary_drive_signal - min_pre) / (max_pre - min_pre) * V_swing_target;
-else, scaled_drive = mean(pam_levels_norm) * V_swing_target; end
-%v_paths_ideal = repmat(scaled_drive(:)', N_seg, 1);
+N_seg = mzm_params.N_seg;
 v_paths_ideal = repmat(primary_drive_signal(:)', 4, 1);
 
 rng(1); % for consistent delays
 path_params.delays_samples = randi([0 round(path_params.delays_max_frac_Tsym*SpS)],1,N_seg);
 path_params.delays_samples(1) = 0;
 
-if dsp_params.enable_xtalk_cancellation
-cancellation_filters = calculate_xtalk_cancellation_filters(path_params, amp_params, mzm_params, Fs, length(primary_drive_signal), N_seg, dsp_params.cancellation_filter_length);
-    v_paths_before_impairments = apply_xtalk_cancellation(v_paths_ideal, cancellation_filters);
-else
-    v_paths_before_impairments = v_paths_ideal;
-end
-
-v_paths_delayed = zeros(size(v_paths_before_impairments));
-for k=1:N_seg, v_paths_delayed(k,:) = [zeros(1, path_params.delays_samples(k)), v_paths_before_impairments(k, 1:end-path_params.delays_samples(k))]; end
-v_paths_with_xtalk = apply_hybrid_xtalk_advanced3(v_paths_delayed, Fs, path_params);
-v_paths = v_paths_with_xtalk;
-if path_params.emi_enable
-    N_samp = size(v_paths, 2);
-    emi = path_params.emi_amplitude_frac_swing * V_swing_target * ...
-        sin(2*pi*path_params.emi_freq*(0:N_samp-1)/Fs);    v_paths = v_paths + emi;
-end
-v_segments_at_mzm_input = apply_driver_mzm_interaction(v_paths, Fs, amp_params, mzm_params);
+[v_segments_at_mzm_input, pre_mzm_diag] = apply_pre_mzm_impairments( ...
+    v_paths_ideal, Fs, path_params, amp_params, mzm_params, dsp_params);
 v_mzm = v_segments_at_mzm_input(1,:);
 fprintf("Vppd at MZM input (seg1) = %.3f V\n", max(v_mzm)-min(v_mzm));
 fprintf("Mean at MZM input (seg1) = %.3g V\n", mean(v_mzm));
